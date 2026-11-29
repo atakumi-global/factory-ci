@@ -1,6 +1,9 @@
 # Reusable: fast-forward one branch to another (dev -> stage, stage -> prod).
 # Refuses unless the person who started it is an admin of the repository (the owner;
-# agents and the agents' machine account have write at most), and unless every check on
+# agents and the agents' machine account have write at most), or, for the stage target
+# only, the factory's GitHub App (input factory_bot): stage is the factory's to fill and the
+# owner reviews it there. Only the root broker factory-board holds an Actions token for
+# that app; agents cannot start a workflow. Prod stays admin-only. And unless every check on
 # the source commit has passed. `environment` names the GitHub environment of the target
 # (stage or prod). In a public repository prod has required reviewers, so the job also
 # waits for the owner's approval, signed in with a passkey. A private repository on
@@ -41,6 +44,11 @@ on:
         description: GitHub environment that gates this promotion (required reviewers)
         type: string
         required: true
+      factory_bot:
+        description: Login of the factory's GitHub App, allowed to promote to stage only
+        type: string
+        required: false
+        default: atakumi-factory-agents[bot]
     secrets:
       deploy_key:
         description: Private SSH deploy key with write access (bypass actor of the factory-promotion ruleset)
@@ -64,15 +72,25 @@ jobs:
     timeout-minutes: 15
     environment: ${{ inputs.environment }}
     steps:
-      - name: Only a repository admin may promote
+      - name: Only a repository admin (or the factory, to stage) may promote
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           WHO: ${{ github.triggering_actor }}
+          TARGET: ${{ inputs.target }}
+          FACTORY_BOT: ${{ inputs.factory_bot }}
         run: |
+          if [ "$TARGET" = "stage" ] && [ -n "$FACTORY_BOT" ] && [ "$WHO" = "$FACTORY_BOT" ]; then
+            echo "started by $WHO (the factory; stage only)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           perm="$(gh api "repos/$REPO/collaborators/$WHO/permission" --jq .permission 2>/dev/null || true)"
           if [ "$perm" != "admin" ]; then
-            echo "::error::$WHO started this promotion with permission '${perm:-none}'; only a repository admin (the owner) may promote"
+            if [ "$WHO" = "$FACTORY_BOT" ]; then
+              echo "::error::The factory ($WHO) may promote to stage only; promoting to $TARGET needs a repository admin, which is only the owner"
+            else
+              echo "::error::$WHO has permission '${perm:-none}' on $REPO; promoting to $TARGET needs a repository admin, which is only the owner"
+            fi
             exit 1
           fi
           echo "started by $WHO (admin)" >> "$GITHUB_STEP_SUMMARY"
