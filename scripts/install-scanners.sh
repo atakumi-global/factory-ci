@@ -35,4 +35,6 @@ python3 -m pip install --quiet --user "semgrep==${SEMGREP_VERSION}"
 
 [ -n "${GITHUB_PATH:-}" ] && echo "$bin" >> "$GITHUB_PATH"
 export PATH="$bin:$PATH"
-gitleaks version; osv-scanner --version | head -1; trivy --version | head -1; semgrep --version
+# sed, not head: under set -o pipefail a reader that stops early sends SIGPIPE to the scanner
+# and fails the job (exit 141), which happens at random on the runners.
+gitleaks version; osv-scanner --version | sed -n 1p; trivy --version | sed -n 1p; semgrep --version
